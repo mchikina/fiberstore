@@ -159,3 +159,22 @@ def test_cli_query_and_info(store, capsys):
     assert "fibers in" in out and "m6A=" in out
     main(["info", fs.path])
     assert f"{len(fs)} fibers" in capsys.readouterr().out
+
+
+def test_movies_missing_from_header(tmp_path):
+    """Merged BAM: most movies occur only in query names; indices must be global."""
+    from fiberstore.builder import build
+    from fiberstore.testing import synthetic_bam
+    bam = tmp_path / "merged.bam"
+    truth, _ = synthetic_bam(bam, n_reads=400, seed=3, movies=["m1", "mC", "mA", "mB"])
+    out = tmp_path / "fs.parquet"
+    build(str(bam), str(out), workers=2, chunk=3_000, log=None)
+    fs = FiberStore(str(out))
+    assert fs.meta["movies"] == ["m1", "m2", "mA", "mB", "mC"]
+    assert len(fs) == len(truth)
+    for c in fs.chroms:
+        keys, t = _rows_by_key(fs, c)
+        assert set(keys) == {k for k, v in truth.items() if v["chrom"] == c}
+        for k, i in keys.items():
+            assert fs.meta["movies"][t["movie"][i]] == truth[k]["movie"]
+    assert validate(str(bam), str(out), n=20)

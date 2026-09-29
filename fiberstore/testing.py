@@ -106,11 +106,13 @@ def _lift_truth(q2r, iv):
     return out
 
 
-def synthetic_bam(path, n_reads=600, seed=0, chroms=None, read_len=(800, 3000)):
+def synthetic_bam(path, n_reads=600, seed=0, chroms=None, read_len=(800, 3000), movies=None):
     """Write a coordinate-sorted, indexed synthetic BAM to `path`.
 
     Returns (truth, reference): truth[(qname, reference_start)] holds the fields the
     store must reproduce for every primary alignment; reference = {chrom: sequence}.
+    `movies`: query-name movies drawn independently of the read group, as in a merged
+    BAM whose @RG PU fields (m1, m2) do not list them; truth "movie" is then the name.
     """
     import pysam
     rng = np.random.default_rng(seed)
@@ -133,7 +135,7 @@ def synthetic_bam(path, n_reads=600, seed=0, chroms=None, read_len=(800, 3000)):
             q, q2r, L = rd["q"], rd["q2r"], len(rd["q"])
             reverse = bool(rng.random() < 0.5)
             rg = int(rng.integers(0, 2))
-            movie = header["RG"][rg]["PU"]
+            movie = str(rng.choice(movies)) if movies else header["RG"][rg]["PU"]
             qname = f"{movie}/{i}/ccs"
 
             at = np.array([j for j, ch in enumerate(q) if ch in "AT"])
@@ -189,7 +191,7 @@ def synthetic_bam(path, n_reads=600, seed=0, chroms=None, read_len=(800, 3000)):
             c5_ref.sort()
             truth[(qname, s)] = {
                 "chrom": c, "start": s, "end": rd["ref_end"], "reverse": reverse, "qlen": L,
-                "rg": rg, "movie": ["m1", "m2"].index(movie), "zmw": i,
+                "rg": rg, "movie": movie if movies else ["m1", "m2"].index(movie), "zmw": i,
                 "np": min(npass, 255), "rq": rq, "nm": rd["nm"],
                 "m6a": np.array(sorted(int(q2r[p]) for p in m6a_q if q2r[p] >= 0), np.int64),
                 "c5m": np.array([p for p, _ in c5_ref], np.int64),

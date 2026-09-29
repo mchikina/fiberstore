@@ -99,12 +99,15 @@ def build_chunk(args):
     writer.close()
     if n == 0:
         os.remove(out)
-    return chrom, s, n, len(movie_index) > len(movies)
+    # movies missing from the header get chunk-local indices; build() makes them global
+    return chrom, s, n, out, list(movie_index)[len(movies):]
 
 
-def assemble(out, names, parts_dir, meta, log):
+def assemble(out, names, parts_dir, meta, log, movie_lut=None):
     """Stream the parts (genomic order) into one file: row groups of exactly ROW_GROUP
-    rows, restarted at every chromosome boundary, with the chrom column added."""
+    rows, restarted at every chromosome boundary, with the chrom column added.
+    `movie_lut` maps a part path to the array turning its movie indices into global ones."""
+    movie_lut = movie_lut or {}
     parts = {c: sorted(glob.glob(os.path.join(parts_dir, f"{c}.*.parquet"))) for c in names}
     chrom_rows, rg, row = {}, 0, 0
     for c in names:
@@ -120,6 +123,10 @@ def assemble(out, names, parts_dir, meta, log):
         buf = None
         for p in parts[c]:
             t = pq.read_table(p)
+            if p in movie_lut:
+                j = t.schema.get_field_index("movie")
+                m = movie_lut[p][t.column(j).to_numpy()]
+                t = t.set_column(j, t.schema.field(j), pa.array(m, t.schema.field(j).type))
             t = t.add_column(0, "chrom", pa.array([c] * t.num_rows, pa.string()))
             buf = t if buf is None else pa.concat_tables([buf, t])
             n_full = (buf.num_rows // ROW_GROUP) * ROW_GROUP
@@ -143,7 +150,8 @@ def build(bam_path, out, workers=20, chunk=1_000_000, chroms=None, log=print):
     bam = pysam.AlignmentFile(bam_path, "rb")
     rgs = [rg["ID"] for rg in bam.header.get("RG", [])]
     rg_index = {k: i for i, k in enumerate(rgs)}
-    # movies are the PU field of each RG (qname prefix); order fixes the uint8 index
+    # movies are the PU field of each RG (qname prefix); order fixes the uint8 index.
+    # Movies found only in query names (merged BAMs with incomplete headers) are appended.
     movies = []
     for rg in bam.header.get("RG", []):
         if rg.get("PU") and rg["PU"] not in movies:
@@ -161,20 +169,29 @@ def build(bam_path, out, workers=20, chunk=1_000_000, chroms=None, log=print):
     log(f"{len(tasks)} chunks over {len(names)} chromosomes, {workers} workers")
     t0 = time.time()
     done = total = 0
-    unseen_movie = False
+    extras = {}
     ctx = mp.get_context("spawn")   # fork is unsafe once pyarrow's thread pool exists
     with ctx.Pool(workers) as pool:
-        for c, s, n, extra in pool.imap_unordered(build_chunk, tasks):
+        for c, s, n, part, extra in pool.imap_unordered(build_chunk, tasks):
             done += 1
             total += n
-            unseen_movie |= extra
+            if extra and n:
+                extras[part] = extra
             log(f"[{done}/{len(tasks)} {time.time()-t0:7.0f}s] {c}:{s} {n} fibers")
-    if unseen_movie:
-        log("WARNING: a qname movie was not among the @RG PU fields; movie index unreliable")
-    meta = {"format": FORMAT, "build_id": uuid.uuid4().hex, "source_bam": os.path.abspath(bam_path),
+    n_header = len(movies)
+    movies = movies + sorted(set(m for e in extras.values() for m in e) - set(movies))
+    if len(movies) > 256:
+        raise ValueError(f"{len(movies)} movies do not fit the uint8 movie index")
+    if len(movies) > n_header:
+        log(f"{len(movies) - n_header} movies taken from query names (absent from @RG PU)")
+    pos = {m: i for i, m in enumerate(movies)}
+    movie_lut = {p: np.array(list(range(n_header)) + [pos[m] for m in e], np.uint8)
+                 for p, e in extras.items()}
+    source = bam_path if "://" in bam_path else os.path.abspath(bam_path)
+    meta = {"format": FORMAT, "build_id": uuid.uuid4().hex, "source_bam": source,
             "read_groups": rgs, "movies": movies, "row_group": ROW_GROUP, "chroms": names,
             "encoding": __version_note__, "built": time.strftime("%Y-%m-%d %H:%M")}
-    n = assemble(out, names, parts_dir, meta, log)
+    n = assemble(out, names, parts_dir, meta, log, movie_lut)
     assert n == total, (n, total)
     shutil.rmtree(parts_dir)
     if os.path.exists(out + INDEX_SUFFIX):
