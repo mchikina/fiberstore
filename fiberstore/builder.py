@@ -149,6 +149,8 @@ def build(bam_path, out, workers=20, chunk=1_000_000, chroms=None, log=print):
     log = log or (lambda *a, **k: None)
     bam = pysam.AlignmentFile(bam_path, "rb")
     rgs = [rg["ID"] for rg in bam.header.get("RG", [])]
+    if len(rgs) > 65536:
+        raise ValueError(f"{len(rgs)} read groups do not fit the uint16 read group index")
     rg_index = {k: i for i, k in enumerate(rgs)}
     # movies are the PU field of each RG (qname prefix); order fixes the uint8 index.
     # Movies found only in query names (merged BAMs with incomplete headers) are appended.

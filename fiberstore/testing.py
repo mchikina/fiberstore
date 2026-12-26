@@ -106,13 +106,14 @@ def _lift_truth(q2r, iv):
     return out
 
 
-def synthetic_bam(path, n_reads=600, seed=0, chroms=None, read_len=(800, 3000), movies=None):
+def synthetic_bam(path, n_reads=600, seed=0, chroms=None, read_len=(800, 3000), movies=None, n_rg=2):
     """Write a coordinate-sorted, indexed synthetic BAM to `path`.
 
     Returns (truth, reference): truth[(qname, reference_start)] holds the fields the
     store must reproduce for every primary alignment; reference = {chrom: sequence}.
     `movies`: query-name movies drawn independently of the read group, as in a merged
     BAM whose @RG PU fields (m1, m2) do not list them; truth "movie" is then the name.
+    `n_rg`: number of read groups (rg1, rg2, ...; their PU alternates between m1 and m2).
     """
     import pysam
     rng = np.random.default_rng(seed)
@@ -120,7 +121,7 @@ def synthetic_bam(path, n_reads=600, seed=0, chroms=None, read_len=(800, 3000), 
     reference = {c: "".join(rng.choice(list("ACGT"), L)) for c, L in chroms.items()}
     header = {"HD": {"VN": "1.6", "SO": "unsorted"},
               "SQ": [{"SN": c, "LN": L} for c, L in chroms.items()],
-              "RG": [{"ID": "rg1", "PU": "m1", "SM": "syn"}, {"ID": "rg2", "PU": "m2", "SM": "syn"}]}
+              "RG": [{"ID": f"rg{i + 1}", "PU": "m1" if i % 2 == 0 else "m2", "SM": "syn"} for i in range(n_rg)]}
     names = list(chroms)
     weights = np.array([chroms[c] for c in names], float)
     truth = {}
@@ -134,7 +135,7 @@ def synthetic_bam(path, n_reads=600, seed=0, chroms=None, read_len=(800, 3000), 
             rd = _read(rng, c, ref, s, target)
             q, q2r, L = rd["q"], rd["q2r"], len(rd["q"])
             reverse = bool(rng.random() < 0.5)
-            rg = int(rng.integers(0, 2))
+            rg = int(rng.integers(0, n_rg))
             movie = str(rng.choice(movies)) if movies else header["RG"][rg]["PU"]
             qname = f"{movie}/{i}/ccs"
 

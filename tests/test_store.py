@@ -178,3 +178,22 @@ def test_movies_missing_from_header(tmp_path):
         for k, i in keys.items():
             assert fs.meta["movies"][t["movie"][i]] == truth[k]["movie"]
     assert validate(str(bam), str(out), n=20)
+
+
+def test_many_read_groups(tmp_path):
+    """A merged file with more than 256 read groups (the rg column is uint16)."""
+    from fiberstore.builder import build
+    from fiberstore.testing import synthetic_bam
+    bam = tmp_path / "many_rg.bam"
+    truth, _ = synthetic_bam(bam, n_reads=900, seed=5, n_rg=400)
+    assert max(v["rg"] for v in truth.values()) > 255
+    out = tmp_path / "fs.parquet"
+    build(str(bam), str(out), workers=2, chunk=3_000, log=None)
+    fs = FiberStore(str(out))
+    assert len(fs.meta["read_groups"]) == 400 and fs.meta["movies"] == ["m1", "m2"]
+    assert len(fs) == len(truth)
+    for c in fs.chroms:
+        keys, t = _rows_by_key(fs, c)
+        for k, i in keys.items():
+            assert t["rg"][i] == truth[k]["rg"] and t["movie"][i] == truth[k]["movie"]
+    assert validate(str(bam), str(out), n=20)

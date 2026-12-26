@@ -19,7 +19,7 @@ INDEX_SUFFIX = ".fsi"      # sidecar index: <store>.parquet.fsi (like .bam.bai)
 SCHEMA = pa.schema([
     ("chrom", pa.string()),
     ("start", pa.uint32()), ("end", pa.uint32()), ("reverse", pa.bool_()),
-    ("rg", pa.uint8()), ("movie", pa.uint8()), ("zmw", pa.uint32()), ("qlen", pa.uint32()),
+    ("rg", pa.uint16()), ("movie", pa.uint8()), ("zmw", pa.uint32()), ("qlen", pa.uint32()),
     ("np", pa.uint8()), ("rq", pa.float32()), ("nm", pa.uint16()),
     ("m6a", pa.binary()), ("c5m", pa.binary()), ("c5m_ml", pa.binary()),
     ("nuc_s", pa.binary()), ("nuc_l", pa.binary()), ("msp_s", pa.binary()), ("msp_l", pa.binary()),
