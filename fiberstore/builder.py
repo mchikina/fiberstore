@@ -18,8 +18,9 @@ from .lift import flip_intervals, lift_intervals, query_to_ref
 __version_note__ = "uint8 escape-255 deltas"
 
 
-def fiber_row(r, rg_index, movie_index):
-    """One primary pysam AlignedSegment -> dict matching SCHEMA."""
+def fiber_row(r, rg_index, movie_index, min_ml=0):
+    """One primary pysam AlignedSegment -> dict matching SCHEMA.  m6A entries with an ML
+    byte below `min_ml` are not calls (files that list a probability for every A/T)."""
     q2r = query_to_ref(r)
     aligned_q = np.nonzero(q2r >= 0)[0]
     L = r.query_length
@@ -27,7 +28,7 @@ def fiber_row(r, rg_index, movie_index):
     m6a_q, c5m_q, c5m_ml = [], [], []
     for (canon, strand, code), lst in mb.items():
         if code == "a":
-            m6a_q.extend(p for p, _ in lst)
+            m6a_q.extend(p for p, q in lst if q >= min_ml)
         elif code == "m":
             c5m_q.extend(p for p, _ in lst)
             c5m_ml.extend(q for _, q in lst)
@@ -79,7 +80,7 @@ def _write_rows(writer, rows):
 def build_chunk(args):
     """Worker: primary fibers with reference_start in [s, e) of chrom -> one parquet part."""
     import pysam
-    bam_path, chrom, s, e, out, rg_index, movies = args
+    bam_path, chrom, s, e, out, rg_index, movies, min_ml = args
     movie_index = {m: i for i, m in enumerate(movies)}
     bam = pysam.AlignmentFile(bam_path, "rb")
     writer = pq.ParquetWriter(out, PART_SCHEMA, compression="zstd", compression_level=3)
@@ -89,7 +90,7 @@ def build_chunk(args):
             continue
         if not (s <= r.reference_start < e):
             continue
-        rows.append(fiber_row(r, rg_index, movie_index))
+        rows.append(fiber_row(r, rg_index, movie_index, min_ml))
         n += 1
         if len(rows) == ROW_GROUP:
             _write_rows(writer, rows)
@@ -140,10 +141,12 @@ def assemble(out, names, parts_dir, meta, log, movie_lut=None):
     return row
 
 
-def build(bam_path, out, workers=20, chunk=1_000_000, chroms=None, log=print):
+def build(bam_path, out, workers=20, chunk=1_000_000, chroms=None, log=print, min_ml=0):
     """Build the fiberstore file `out` (and its `.fsi` index) from an indexed,
     coordinate-sorted BAM.  Keeps primary alignments only; `chunk` is the genomic
-    span per worker task.  Returns the number of fibers written."""
+    span per worker task.  `min_ml`: an m6A entry is a call only if its ML byte is at least
+    this (0 keeps every entry: files in which fibertools already dropped the others).
+    Returns the number of fibers written."""
     import pysam
     from .store import FiberStore
     log = log or (lambda *a, **k: None)
@@ -166,7 +169,7 @@ def build(bam_path, out, workers=20, chunk=1_000_000, chroms=None, log=print):
         L = bam.get_reference_length(c)
         for s in range(0, L, chunk):
             tasks.append((bam_path, c, s, min(s + chunk, L),
-                          os.path.join(parts_dir, f"{c}.{s:012d}.parquet"), rg_index, movies))
+                          os.path.join(parts_dir, f"{c}.{s:012d}.parquet"), rg_index, movies, min_ml))
     bam.close()
     log(f"{len(tasks)} chunks over {len(names)} chromosomes, {workers} workers")
     t0 = time.time()
@@ -191,7 +194,7 @@ def build(bam_path, out, workers=20, chunk=1_000_000, chroms=None, log=print):
                  for p, e in extras.items()}
     source = bam_path if "://" in bam_path else os.path.abspath(bam_path)
     meta = {"format": FORMAT, "build_id": uuid.uuid4().hex, "source_bam": source,
-            "read_groups": rgs, "movies": movies, "row_group": ROW_GROUP, "chroms": names,
+            "read_groups": rgs, "movies": movies, "min_ml": int(min_ml), "row_group": ROW_GROUP, "chroms": names,
             "encoding": __version_note__, "built": time.strftime("%Y-%m-%d %H:%M")}
     n = assemble(out, names, parts_dir, meta, log, movie_lut)
     assert n == total, (n, total)

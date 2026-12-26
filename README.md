@@ -50,7 +50,8 @@ Primary alignments only; one row per fiber, in reference coordinates.
 | `nuc_s`, `nuc_l` | positions, lengths | nucleosomes (fibertools `ns`/`nl`) |
 | `msp_s`, `msp_l` | positions, lengths | methylation-sensitive patches (fibertools `as`/`al`) |
 
-Dropped: SEQ, QUAL, CIGAR, per-call m6A ML (fibertools writes a constant), auxiliary tags,
+Dropped: SEQ, QUAL, CIGAR, per-call m6A ML (fibertools writes a constant; for a file that lists an
+ML byte for every A/T, build with `--min_ml` to keep only the calls), auxiliary tags,
 supplementary/secondary alignments, and calls on soft-clipped or inserted bases (they have no
 reference coordinate). Intervals are lifted to the span of their first and last aligned base;
 an interval with no aligned base is dropped.

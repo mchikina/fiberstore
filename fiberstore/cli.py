@@ -1,6 +1,6 @@
 """fiberstore command line.
 
-    fiberstore build    BAM STORE.parquet [--workers 20] [--chunk 1000000] [--chroms chr1,chr2]
+    fiberstore build    BAM STORE.parquet [--workers 20] [--chunk 1000000] [--chroms chr1,chr2] [--min_ml 125]
     fiberstore index    STORE.parquet            rebuild the .fsi sidecar
     fiberstore validate BAM STORE.parquet [--n 300]
     fiberstore query    STORE.parquet chr1:100000000-100001000 [--min_frac 0.88]
@@ -27,6 +27,9 @@ def main(argv=None):
     b.add_argument("--workers", type=int, default=20)
     b.add_argument("--chunk", type=int, default=1_000_000, help="genomic span per worker task")
     b.add_argument("--chroms", default=None, help="comma-separated subset")
+    b.add_argument("--min_ml", type=int, default=0,
+                   help="an m6A entry is a call only if its ML byte is at least this "
+                        "(for files that list a probability for every A/T)")
     x = sub.add_parser("index", help="rebuild the sidecar index")
     x.add_argument("store")
     v = sub.add_parser("validate", help="compare random regions against the BAM")
@@ -45,7 +48,8 @@ def main(argv=None):
 
     if a.cmd == "build":
         from .builder import build
-        build(a.bam, a.store, a.workers, a.chunk, a.chroms.split(",") if a.chroms else None)
+        build(a.bam, a.store, a.workers, a.chunk, a.chroms.split(",") if a.chroms else None,
+              min_ml=a.min_ml)
     elif a.cmd == "index":
         from .store import FiberStore
         FiberStore(a.store, index=False).build_index()

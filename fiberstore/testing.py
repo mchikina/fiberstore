@@ -106,7 +106,8 @@ def _lift_truth(q2r, iv):
     return out
 
 
-def synthetic_bam(path, n_reads=600, seed=0, chroms=None, read_len=(800, 3000), movies=None, n_rg=2):
+def synthetic_bam(path, n_reads=600, seed=0, chroms=None, read_len=(800, 3000), movies=None, n_rg=2,
+                  low_ml=0.0):
     """Write a coordinate-sorted, indexed synthetic BAM to `path`.
 
     Returns (truth, reference): truth[(qname, reference_start)] holds the fields the
@@ -114,6 +115,8 @@ def synthetic_bam(path, n_reads=600, seed=0, chroms=None, read_len=(800, 3000), 
     `movies`: query-name movies drawn independently of the read group, as in a merged
     BAM whose @RG PU fields (m1, m2) do not list them; truth "movie" is then the name.
     `n_rg`: number of read groups (rg1, rg2, ...; their PU alternates between m1 and m2).
+    `low_ml`: this share of the A/T bases of a read also gets an m6A entry, with an ML byte
+    below 125; these are not calls and are absent from truth (build with min_ml=125).
     """
     import pysam
     rng = np.random.default_rng(seed)
@@ -153,6 +156,10 @@ def synthetic_bam(path, n_reads=600, seed=0, chroms=None, read_len=(800, 3000), 
             orig = revcomp(q) if reverse else q
             o = (lambda p: L - 1 - p) if reverse else (lambda p: p)
             m6a_o = np.sort(o(m6a_q))
+            called = set(m6a_o.tolist())
+            if low_ml:
+                rest = np.setdiff1d(at, m6a_q)
+                m6a_o = np.sort(np.r_[m6a_o, o(rng.choice(rest, int(low_ml * len(at)), replace=False))])
             a_pos = [p for p in m6a_o if orig[p] == "A"]
             t_pos = [p for p in m6a_o if orig[p] == "T"]
             c_pos = o(c5m_q)
@@ -161,7 +168,7 @@ def synthetic_bam(path, n_reads=600, seed=0, chroms=None, read_len=(800, 3000), 
                   f"T-a,{','.join(map(str, _mm_deltas(orig, 'T', t_pos)))};"
                   f"C+m,{','.join(map(str, _mm_deltas(orig, 'C', c_pos[c_order])))};")
             mm = mm.replace(",;", ";")
-            ml = [254] * (len(a_pos) + len(t_pos)) + c5m_ml[c_order].tolist()
+            ml = [254 if p in called else int(rng.integers(0, 125)) for p in a_pos + t_pos] + c5m_ml[c_order].tolist()
 
             def orient(iv):
                 if not reverse:

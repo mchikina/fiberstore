@@ -15,13 +15,13 @@ def _lift(pairs, L, qs, ql):
     return out
 
 
-def check_fiber(r, q, i, movies):
+def check_fiber(r, q, i, movies, min_ml=0):
     """Compare store row i of query result q with pysam record r.  Returns a list of
     mismatch labels (empty = ok)."""
     bad = []
     pairs = dict(r.get_aligned_pairs(matches_only=True))
     mb = r.modified_bases or {}
-    m6a = sorted(pairs[p] for k, v in mb.items() if k[2] == "a" for p, _ in v if p in pairs)
+    m6a = sorted(pairs[p] for k, v in mb.items() if k[2] == "a" for p, ml in v if p in pairs and ml >= min_ml)
     if not np.array_equal(q["m6a"][i], m6a):
         bad.append("m6a")
     c5 = sorted((pairs[p], ml) for k, v in mb.items() if k[2] == "m" for p, ml in v if p in pairs)
@@ -79,7 +79,7 @@ def validate(bam_path, store_path, n=300, seed=0, region_len=1000, min_frac=0.88
             continue
         for i, k in enumerate(keys):
             n_fib += 1
-            bad = check_fiber(truth[k], q, i, fs.meta["movies"])
+            bad = check_fiber(truth[k], q, i, fs.meta["movies"], fs.meta.get("min_ml", 0))
             if bad:
                 n_bad += 1
                 log(f"mismatch {k[0]} {c}:{k[1]}: {' '.join(bad)}")

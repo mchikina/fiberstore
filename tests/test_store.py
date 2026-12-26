@@ -197,3 +197,26 @@ def test_many_read_groups(tmp_path):
         for k, i in keys.items():
             assert t["rg"][i] == truth[k]["rg"] and t["movie"][i] == truth[k]["movie"]
     assert validate(str(bam), str(out), n=20)
+
+
+def test_min_ml(tmp_path):
+    """A file that lists an ML byte for every candidate A/T: only entries >= min_ml are calls."""
+    from fiberstore.builder import build
+    from fiberstore.testing import synthetic_bam
+    bam = tmp_path / "all_ml.bam"
+    truth, _ = synthetic_bam(bam, n_reads=300, seed=7, low_ml=0.3)
+    out, raw = tmp_path / "fs.parquet", tmp_path / "raw.parquet"
+    build(str(bam), str(out), workers=2, chunk=3_000, log=None, min_ml=125)
+    build(str(bam), str(raw), workers=2, chunk=3_000, log=None)
+    fs, fr = FiberStore(str(out)), FiberStore(str(raw))
+    assert fs.meta["min_ml"] == 125 and fr.meta["min_ml"] == 0
+    n = n_raw = 0
+    for c in fs.chroms:
+        keys, t = _rows_by_key(fs, c)
+        keys_raw, tr = _rows_by_key(fr, c)
+        for k, i in keys.items():
+            assert np.array_equal(t["m6a"][i], truth[k]["m6a"])
+            n += len(t["m6a"][i])
+            n_raw += len(tr["m6a"][keys_raw[k]])
+    assert n_raw > 2 * n
+    assert validate(str(bam), str(out), n=20) and validate(str(bam), str(raw), n=20)
